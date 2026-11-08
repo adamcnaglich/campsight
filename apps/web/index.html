@@ -6,6 +6,29 @@
     <base href="/" />
 
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Never miss a campsite booking again. CampSight watches Recreation.gov for the sites and dates you want and emails you the moment one opens up."
+    />
+
+    <!-- Link previews. og:image must be absolute, so the API server fills in
+         its origin per request (PUBLIC_URL, or wherever the request came in). -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="CampSight" />
+    <meta property="og:title" content="CampSight" />
+    <meta
+      property="og:description"
+      content="Never miss a campsite booking again. CampSight watches Recreation.gov for the sites and dates you want and emails you the moment one opens up."
+    />
+    <meta property="og:image" content="__PUBLIC_URL__/og.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="CampSight: never miss a campsite booking again. A watercolor campsite with a tent, hammock and campfire under pines."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
     <script>
       (function () {
         var p = localStorage.getItem('campsight-theme');

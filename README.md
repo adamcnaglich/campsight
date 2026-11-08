@@ -86,7 +86,9 @@ The login makes this safe to do, in this order:
 
 1. Deploy a version with accounts, sign in as the admin, and confirm a signed-out browser only sees the sign-in page.
 2. Route a public hostname to port 3333. With Cloudflare Tunnel that is a public hostname on the tunnel pointing at `http://localhost:3333`; the cookie is marked `Secure` automatically when the request arrived over HTTPS.
-3. Add the new address to your Google Maps key's allowed referrers, and set `PUBLIC_URL` if you want invite links to use it even when you create them from the LAN address.
+3. Add the new address to your Google Maps key's allowed referrers, and set `PUBLIC_URL` if you want invite links and link previews to use it even when you create them from the LAN address.
+
+Links to the site unfurl with a card in Messages, Slack, Mastodon and the like; the image is `apps/web/public/og.png`, rendered from `docs/og/` (`docs/og/render.sh`).
 
 Sign-ins are throttled per address and per email (10 failures locks for 15 minutes). For a second lock in front of the app, a Cloudflare Access policy on the hostname works without any changes here.
 
@@ -100,7 +102,7 @@ Set these as stack environment variables in Portainer (or in `.env` for local de
 | --- | --- | --- | --- |
 | `ADMIN_EMAIL` | Yes | | The admin's sign-in email, also where the admin's alerts go |
 | `ADMIN_PASSWORD` | Yes | | The admin's password, at least 8 characters. Applied on every start, so changing it here is also the recovery path |
-| `PUBLIC_URL` | No | request address | Address used in invite links, e.g. `https://campsight.example.com` |
+| `PUBLIC_URL` | No | request address | Address used in invite links and link previews (`og:image`), e.g. `https://campsight.example.com` |
 | `NOTIFY_EMAIL` | No | | Older installs only: used as the admin email when `ADMIN_EMAIL` is unset |
 | `SMTP_HOST` | Yes | | SMTP server for alert emails, e.g. `smtp.mail.me.com` for iCloud |
 | `SMTP_USER` | Yes | | SMTP login, e.g. your Apple ID address |

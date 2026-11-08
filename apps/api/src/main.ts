@@ -108,6 +108,21 @@ const webDir = path.resolve(process.env.WEB_DIR || path.join(__dirname, 'public'
 const indexHtml = path.join(webDir, 'index.html');
 
 if (fs.existsSync(indexHtml)) {
+  // index.html carries absolute link-preview URLs (og:image), so it is filled
+  // in per request with the public origin: PUBLIC_URL when set, otherwise
+  // wherever this request came in.
+  const indexTemplate = fs.readFileSync(indexHtml, 'utf8');
+  const sendIndex = (req: express.Request, res: express.Response) => {
+    const origin =
+      process.env.PUBLIC_URL?.trim().replace(/\/+$/, '') ||
+      `${isHttps(req) ? 'https' : 'http'}://${req.headers.host}`;
+    res
+      .set('Cache-Control', 'no-cache')
+      .type('html')
+      .send(indexTemplate.replace(/__PUBLIC_URL__/g, origin));
+  };
+
+  app.get(['/', '/index.html'], sendIndex);
   app.use(
     express.static(webDir, {
       index: false,
@@ -122,7 +137,7 @@ if (fs.existsSync(indexHtml)) {
 
   app.get('*', (req, res, next) => {
     if (req.path.startsWith('/api/')) return next();
-    res.sendFile(indexHtml, { headers: { 'Cache-Control': 'no-cache' } });
+    sendIndex(req, res);
   });
 
   log.api.info({ webDir }, 'Serving web app');
