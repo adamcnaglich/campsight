@@ -278,7 +278,7 @@ Everything under `/api` needs a signed-in session cookie, except `/api/auth/*`. 
 | `GET` | `/api/campsites/search?facilityId=` | Campsites in a campground |
 | `GET` | `/api/campsites/facility/:id` | Campground details (needs `RIDB_API_KEY`) |
 | `GET` | `/api/available` | Campgrounds with openings near `HOME_REGION` |
-| `POST` | `/api/available` | Campgrounds with openings around `{ lat, lng }`, nearest first. The position is not logged or stored |
+| `POST` | `/api/available` | Campgrounds to watch, full or not: the nearest to `{ lat, lng }`, or those in `{ south, west, north, east }`. Positions are not logged or stored |
 | `GET` | `/api/admin` | Overview stats |
 | `GET` | `/api/admin/users` | Accounts with watch counts |
 | `DELETE` | `/api/admin/users/:id` | Remove an account and its watches |
