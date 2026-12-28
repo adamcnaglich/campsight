@@ -25,6 +25,7 @@ import watchesRouter from './routes/watches';
 import campsitesRouter from './routes/campsites';
 import availableRouter from './routes/available';
 import pushRouter from './routes/push';
+import placesRouter from './routes/places';
 import adminRouter from './routes/admin';
 import { startScheduler } from './services/scheduler';
 
@@ -102,6 +103,7 @@ app.use('/api/watches', requireAuth, watchesRouter);
 app.use('/api/campsites', requireAuth, campsitesRouter);
 app.use('/api/available', requireAuth, availableRouter);
 app.use('/api/push', requireAuth, pushRouter);
+app.use('/api/places', requireAuth, placesRouter);
 app.use('/api/admin', requireAuth, requireAdmin, adminRouter);
 
 // Static SPA. In the container the web build sits next to main.js in

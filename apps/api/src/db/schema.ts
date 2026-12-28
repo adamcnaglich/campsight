@@ -3,6 +3,7 @@ import {
   text,
   integer,
   uniqueIndex,
+  primaryKey,
 } from 'drizzle-orm/sqlite-core';
 
 // ─── Users ─────────────────────────────────────────────────────────────────────
@@ -70,6 +71,32 @@ export const invites = sqliteTable('invites', {
   expiresAt: text('expires_at').notNull(),
   usedAt: text('used_at'),
 });
+
+// ─── Places ────────────────────────────────────────────────────────────────────
+
+// Campgrounds someone has camped at, or means to. No dates: a mark is enough to
+// suggest others by.
+export const places = sqliteTable(
+  'places',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    campgroundId: text('campground_id').notNull(),
+    mark: text('mark', { enum: ['camped', 'bucket'] }).notNull(),
+    name: text('name').notNull(),
+    recAreaName: text('rec_area_name'),
+    imageUrl: text('image_url'),
+    latitude: text('latitude'),
+    longitude: text('longitude'),
+    updatedAt: text('updated_at')
+      .notNull()
+      .$defaultFn(() => new Date().toISOString()),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.userId, table.campgroundId] }),
+  })
+);
 
 // ─── Watches ───────────────────────────────────────────────────────────────────
 

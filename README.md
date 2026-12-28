@@ -273,6 +273,9 @@ Everything under `/api` needs a signed-in session cookie, except `/api/auth/*`. 
 | `PATCH` | `/api/watches/:id` | Pause/resume or change dates |
 | `DELETE` | `/api/watches/:id` | Delete a watch |
 | `GET` | `/api/watches/:id/availability` | Latest availability per site |
+| `GET` | `/api/places` | Campgrounds you've camped at or want to |
+| `PUT` | `/api/places/:campgroundId` | Mark one: `{"mark": "camped"}` or `"bucket"` |
+| `DELETE` | `/api/places/:campgroundId` | Unmark it |
 | `GET` | `/api/campsites/suggest?q=` | Search suggestions for rec areas and campgrounds |
 | `GET` | `/api/campsites/search?recAreaId=` | Campgrounds in a rec area |
 | `GET` | `/api/campsites/search?facilityId=` | Campsites in a campground |

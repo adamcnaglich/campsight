@@ -92,6 +92,21 @@ export function runMigrations() {
   `);
 
   db.run(sql`
+    CREATE TABLE IF NOT EXISTS places (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      campground_id TEXT NOT NULL,
+      mark TEXT NOT NULL,
+      name TEXT NOT NULL,
+      rec_area_name TEXT,
+      image_url TEXT,
+      latitude TEXT,
+      longitude TEXT,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (user_id, campground_id)
+    )
+  `);
+
+  db.run(sql`
     CREATE TABLE IF NOT EXISTS invites (
       token_hash TEXT PRIMARY KEY,
       email TEXT NOT NULL,
