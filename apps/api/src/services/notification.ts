@@ -4,6 +4,7 @@ import { format, parseISO } from 'date-fns';
 import { db, schema } from '../db';
 import { eq } from 'drizzle-orm';
 import { log } from '../lib/logger';
+import { openingMessage, pushToUser } from './push';
 
 const DETAIL_PAGE = 'https://www.recreation.gov/camping/campsites';
 
@@ -124,15 +125,35 @@ function buildSiteHtml(site: SiteAvailability): string {
 }
 
 /**
- * Pluggable notification service. Currently email over SMTP.
+ * Tell someone about new openings, by email and on their phones.
  *
- * Returns whether the notification was delivered. The caller uses this to decide
- * whether to record the dates as notified — a false return leaves them eligible
- * to alert again on the next cycle.
+ * Returns whether either got through. The caller uses this to decide whether to
+ * record the dates as notified — a false return leaves them eligible to alert
+ * again on the next cycle.
  */
 export async function sendAvailabilityNotification(
   payload: NotificationPayload
 ): Promise<boolean> {
+  const [emailed, pushed] = await Promise.all([
+    sendAvailabilityEmail(payload),
+    sendAvailabilityPush(payload),
+  ]);
+  return emailed || pushed;
+}
+
+async function sendAvailabilityPush(payload: NotificationPayload): Promise<boolean> {
+  const { userId, watchId, campgroundName, sites } = payload;
+  const delivered = await pushToUser(userId, openingMessage(watchId, campgroundName, sites));
+  if (delivered === 0) return false;
+
+  log.notify.info({ userId, watchId, delivered }, 'Availability push sent');
+  db.insert(schema.notificationsLog)
+    .values({ userId, watchId, channel: 'push', payload: JSON.stringify(payload) })
+    .run();
+  return true;
+}
+
+async function sendAvailabilityEmail(payload: NotificationPayload): Promise<boolean> {
   const { userId, watchId, campgroundName, sites } = payload;
 
   const user = db

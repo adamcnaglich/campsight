@@ -44,6 +44,12 @@ services:
       # Optional: sender address (defaults to "CampSight <SMTP_USER>") and TLS override
       SMTP_FROM: ${SMTP_FROM:-}
       SMTP_SECURE: ${SMTP_SECURE:-}
+      # Optional: push alerts to the iPhone app. Put the Apple push key in the
+      # data folder as AuthKey.p8, readable by uid 1000, and give its id here;
+      # push is off while the id is empty.
+      APNS_KEY_ID: ${APNS_KEY_ID:-}
+      APNS_TEAM_ID: ${APNS_TEAM_ID:-}
+      APNS_TOPIC: ${APNS_TOPIC:-com.adamcnaglich.campsight}
       # Recreation.gov RIDB key (https://ridb.recreation.gov), used for campground details
       RIDB_API_KEY: ${RIDB_API_KEY:?RIDB_API_KEY is required}
       # Optional: Google Maps JavaScript API key for the campsite map (list view works without it)

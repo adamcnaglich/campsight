@@ -6,7 +6,7 @@ import {
   scryptSync,
   timingSafeEqual,
 } from 'crypto';
-import { and, eq, gt, isNull, lt, sql } from 'drizzle-orm';
+import { and, eq, gt, isNull, lt, ne, sql } from 'drizzle-orm';
 import { db, schema } from '../db';
 import { log } from '../lib/logger';
 
@@ -174,9 +174,9 @@ export function getSessionUser(token: string): UserRow | null {
 }
 
 export function deleteSession(token: string) {
-  db.delete(schema.sessions)
-    .where(eq(schema.sessions.tokenHash, hashToken(token)))
-    .run();
+  const tokenHash = hashToken(token);
+  db.delete(schema.sessions).where(eq(schema.sessions.tokenHash, tokenHash)).run();
+  db.delete(schema.pushDevices).where(eq(schema.pushDevices.sessionHash, tokenHash)).run();
 }
 
 /** Sign a user out everywhere, optionally keeping the session they are using. */
@@ -191,6 +191,14 @@ export function deleteUserSessions(userId: string, exceptToken?: string) {
     if (row.tokenHash === keep) continue;
     db.delete(schema.sessions).where(eq(schema.sessions.tokenHash, row.tokenHash)).run();
   }
+  // By user rather than by session, to catch phones whose session had run out.
+  db.delete(schema.pushDevices)
+    .where(
+      keep
+        ? and(eq(schema.pushDevices.userId, userId), ne(schema.pushDevices.sessionHash, keep))
+        : eq(schema.pushDevices.userId, userId),
+    )
+    .run();
 }
 
 export function pruneExpiredSessions() {

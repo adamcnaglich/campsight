@@ -38,6 +38,23 @@ export const sessions = sqliteTable('sessions', {
   expiresAt: text('expires_at').notNull(),
 });
 
+// ─── Push Devices ──────────────────────────────────────────────────────────────
+
+// Phones that get push alerts. Signing out, or being signed out by a password
+// change, removes the phone; a session merely running out does not, so alerts
+// keep arriving until the owner is back.
+export const pushDevices = sqliteTable('push_devices', {
+  token: text('token').primaryKey(),
+  userId: text('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  sessionHash: text('session_hash').notNull(),
+  environment: text('environment', { enum: ['production', 'sandbox'] }).notNull(),
+  updatedAt: text('updated_at')
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
+});
+
 // ─── Invites ───────────────────────────────────────────────────────────────────
 
 // One-time links an admin hands out so someone can create their account.
