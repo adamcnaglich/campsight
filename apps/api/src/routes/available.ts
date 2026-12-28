@@ -325,6 +325,7 @@ function brief(c: FoundCampground) {
     state_code: c.state_code,
     latitude: c.latitude,
     longitude: c.longitude,
+    number_of_ratings: c.number_of_ratings,
     has_openings:
       c.availability === 'available' ||
       c.availability === 'partially available',
