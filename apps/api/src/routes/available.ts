@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import axios from 'axios';
 import { log } from '../lib/logger';
 import { getClientIp } from '../middleware/auth';
+import { findSpots, Point, spotOf, toPoint } from '../services/spots';
 
 const router = Router();
 
@@ -206,11 +207,6 @@ interface FoundCampground {
   number_of_ratings?: number;
 }
 
-interface Point {
-  lat: number;
-  lng: number;
-}
-
 interface Bounds {
   south: number;
   west: number;
@@ -248,15 +244,35 @@ async function campgroundsAround(
     `${RECREATION_GOV_SEARCH}?${params.toString()}`,
     { timeout: 12000 },
   );
-  return (data.results ?? []).filter((c) => position(c));
+  return trueSpots((data.results ?? []).filter((c) => position(c)));
 }
 
 function position(c: FoundCampground): Point | null {
-  const lat = parseFloat(c.latitude ?? '');
-  const lng = parseFloat(c.longitude ?? '');
-  return Number.isFinite(lat) && Number.isFinite(lng) && (lat || lng)
-    ? { lat, lng }
-    : null;
+  return toPoint(c.latitude, c.longitude);
+}
+
+/**
+ * Campgrounds listed at one spot are put where their sites are: the listed one
+ * is often just the nearest town.
+ */
+async function trueSpots(all: FoundCampground[]): Promise<FoundCampground[]> {
+  // (A thousandth of a degree: some 100 metres.)
+  const key = (c: FoundCampground) => {
+    const p = position(c) as Point;
+    return `${p.lat.toFixed(3)}:${p.lng.toFixed(3)}`;
+  };
+  const count = new Map<string, number>();
+  for (const c of all) count.set(key(c), (count.get(key(c)) ?? 0) + 1);
+  const shared = new Set(
+    all.filter((c) => (count.get(key(c)) ?? 0) > 1).map((c) => c.entity_id),
+  );
+  await findSpots([...shared], 2500);
+  return all.map((c) => {
+    const spot = shared.has(c.entity_id) ? spotOf(c.entity_id) : null;
+    return spot
+      ? { ...c, latitude: String(spot.lat), longitude: String(spot.lng) }
+      : c;
+  });
 }
 
 function kmBetween(a: Point, b: Point): number {
@@ -288,6 +304,8 @@ function brief(c: FoundCampground) {
 
 const NEARBY_COUNT = 9;
 const AREA_COUNT = 40;
+/** How far (km) a campground's sites can be from where it's listed. */
+const STRAY = 70;
 
 /**
  * At most AREA_COUNT, spread over the whole area rather than bunched where
@@ -372,7 +390,13 @@ router.post('/', async (req: Request, res: Response) => {
         kmBetween(middle, { lat: area.north, lng: area.west }),
       );
       const found = (
-        await campgroundsAround(middle, Math.max(5, corner), 500, false)
+        await campgroundsAround(
+          middle,
+          // (Zoomed far out, the edges matter less than the 500 limit.)
+          corner < 150 ? corner + STRAY : corner,
+          500,
+          false,
+        )
       ).filter((c) => {
         const p = position(c) as Point;
         return (
