@@ -193,4 +193,129 @@ router.get('/', async (req: Request, res: Response) => {
   }
 });
 
+interface FoundCampground {
+  entity_id: string;
+  latitude?: string;
+  longitude?: string;
+  state_code?: string;
+  availability?: string | null;
+}
+
+async function search(
+  where: Record<string, string>,
+  openOnly: boolean,
+): Promise<FoundCampground[]> {
+  const params = new URLSearchParams({ start: '0', ...where });
+  params.append('fq', 'entity_type:campground');
+  if (openOnly) {
+    const { start_date, end_date } = getUpcomingMonthDates();
+    params.append('fq', 'campsite_type_of_use:Overnight');
+    params.append('fq', 'campsite_type_of_use:na');
+    params.set('start_date', start_date);
+    params.set('end_date', end_date);
+    params.set('include_partially_available', 'true');
+    params.set('include_notreservable', 'false');
+    params.set('include_unavailable', 'false');
+  }
+  const { data } = await axios.get<{ results?: FoundCampground[] }>(
+    `${RECREATION_GOV_SEARCH}?${params.toString()}`,
+    { timeout: 8000 },
+  );
+  const results = data.results ?? [];
+  // With nothing open in range, Recreation.gov answers with places that can't
+  // be reserved at all. Those have no availability.
+  return openOnly ? results.filter((r) => r.availability) : results;
+}
+
+/** Straight-line kilometres; far away when a campground has no position. */
+function kmBetween(
+  a: { lat: number; lng: number },
+  b: { latitude?: string; longitude?: string },
+): number {
+  const lat = parseFloat(b.latitude ?? '');
+  const lng = parseFloat(b.longitude ?? '');
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || (!lat && !lng))
+    return Infinity;
+  const rad = Math.PI / 180;
+  const h =
+    Math.sin(((lat - a.lat) * rad) / 2) ** 2 +
+    Math.cos(a.lat * rad) *
+      Math.cos(lat * rad) *
+      Math.sin(((lng - a.lng) * rad) / 2) ** 2;
+  return 12742 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+const NEARBY_COUNT = 9;
+
+/**
+ * POST /api/available
+ * Campgrounds with openings around { lat, lng }, nearest first.
+ *
+ * A body rather than a query, so the position stays out of access logs; it is
+ * rounded to about a mile, and never logged here or stored.
+ */
+router.post('/', async (req: Request, res: Response) => {
+  res.set('Cache-Control', 'no-store');
+
+  const { lat, lng } = (req.body ?? {}) as { lat?: unknown; lng?: unknown };
+  if (
+    typeof lat !== 'number' ||
+    typeof lng !== 'number' ||
+    !(Math.abs(lat) <= 90) ||
+    !(Math.abs(lng) <= 180)
+  ) {
+    res
+      .status(400)
+      .json({ error: { message: 'lat and lng must be coordinates' } });
+    return;
+  }
+  const here = { lat: Number(lat.toFixed(2)), lng: Number(lng.toFixed(2)) };
+  const around = {
+    lat: String(here.lat),
+    lng: String(here.lng),
+    radius: '200',
+  };
+
+  try {
+    const found = await search(
+      { ...around, sort: 'distance', size: '50' },
+      true,
+    );
+
+    // It looks no further than about 100 miles. Fill up from the state, which
+    // is that of the nearest campground of any kind.
+    if (found.length < NEARBY_COUNT) {
+      const [nearest] = await search(
+        { ...around, sort: 'distance', size: '1' },
+        false,
+      );
+      if (nearest?.state_code) {
+        found.push(
+          ...(await search(
+            { location: nearest.state_code, sort: 'available', size: '50' },
+            true,
+          )),
+        );
+      }
+    }
+
+    const unique = [...new Map(found.map((c) => [c.entity_id, c])).values()];
+    unique.sort((a, b) => kmBetween(here, a) - kmBetween(here, b));
+    log.available.info({ total: unique.length }, 'Nearby campgrounds fetched');
+    res.json({ data: unique.slice(0, NEARBY_COUNT) });
+  } catch (error) {
+    // (Not the error itself: it carries the request's URL.)
+    const { code, response } = axios.isAxiosError(error)
+      ? error
+      : { code: undefined, response: undefined };
+    log.available.error(
+      { code, status: response?.status },
+      'Failed to fetch nearby campgrounds',
+    );
+    res
+      .status(502)
+      .json({ error: { message: 'Failed to fetch nearby campgrounds' } });
+  }
+});
+
 export default router;
