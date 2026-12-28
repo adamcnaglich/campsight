@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import axios from 'axios';
 import { log } from '../lib/logger';
 import { getClientIp } from '../middleware/auth';
+import { Keep } from '../services/keep';
 import { findSpots, Point, spotOf, toPoint } from '../services/spots';
 
 const router = Router();
@@ -214,6 +215,14 @@ interface Bounds {
   east: number;
 }
 
+const MINUTE = 60 * 1000;
+/** Openings change; where the campgrounds are hardly does. */
+const searches = new Keep<FoundCampground[]>(
+  30 * MINUTE,
+  7 * 24 * 60 * MINUTE,
+  150,
+);
+
 /**
  * Every campground that takes reservations around a point, full ones too, each
  * with its availability over the next 30 days. The radius is in kilometres;
@@ -240,11 +249,31 @@ async function campgroundsAround(
   params.append('fq', 'entity_type:campground');
   params.append('fq', 'campsite_type_of_use:Overnight');
   params.append('fq', 'campsite_type_of_use:na');
-  const { data } = await axios.get<{ results?: FoundCampground[] }>(
-    `${RECREATION_GOV_SEARCH}?${params.toString()}`,
-    { timeout: 12000 },
-  );
-  return trueSpots((data.results ?? []).filter((c) => position(c)));
+  const place = `${lat}:${lng}:${Math.ceil(radius)}:${size}`;
+  const found = await searches.get(place, async () => {
+    const { data } = await axios.get<{ results?: FoundCampground[] }>(
+      `${RECREATION_GOV_SEARCH}?${params.toString()}`,
+      { timeout: 12000 },
+    );
+    return (data.results ?? []).filter((c) => position(c)).map(slim);
+  });
+  return trueSpots(found);
+}
+
+/** Only what's used of it: the whole answer can be 4 MB. */
+function slim(c: FoundCampground): FoundCampground {
+  return {
+    entity_id: c.entity_id,
+    name: c.name,
+    parent_name: c.parent_name,
+    preview_image_url: c.preview_image_url,
+    city: c.city,
+    state_code: c.state_code,
+    latitude: c.latitude,
+    longitude: c.longitude,
+    availability: c.availability,
+    number_of_ratings: c.number_of_ratings,
+  };
 }
 
 function position(c: FoundCampground): Point | null {
@@ -285,7 +314,7 @@ function kmBetween(a: Point, b: Point): number {
   return 12742 * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
-/** Only what a list or a map needs: the whole answer can be 4 MB. */
+/** Only what a list or a map needs. */
 function brief(c: FoundCampground) {
   return {
     entity_id: c.entity_id,
@@ -306,10 +335,32 @@ const NEARBY_COUNT = 9;
 const AREA_COUNT = 40;
 /** How far (km) a campground's sites can be from where it's listed. */
 const STRAY = 70;
+/** Search circles (km), used again as the map moves a little. */
+const CIRCLES = [110, 160, 240];
+
+/**
+ * A circle that covers `radius` around a point. Up to a size it's one of a
+ * fixed few, set on a grid, so that looking around nearby finds it kept.
+ * (Larger ones would run into the 500 limit and leave some out.)
+ */
+export function circleOver(middle: Point, radius: number) {
+  for (const circle of CIRCLES) {
+    const step = (circle * 0.2) / 111;
+    const lat = Math.round(middle.lat / step) * step;
+    const across = step / Math.max(0.2, Math.cos((lat * Math.PI) / 180));
+    const lng = Math.round(middle.lng / across) * across;
+    const center = { lat: Number(lat.toFixed(3)), lng: Number(lng.toFixed(3)) };
+    if (kmBetween(center, middle) + radius <= circle) {
+      return { center, radius: circle };
+    }
+  }
+  return { center: middle, radius };
+}
 
 /**
  * At most AREA_COUNT, spread over the whole area rather than bunched where
  * campgrounds are dense: the best of each cell of a grid, then the second best.
+ * The grid is fixed to the ground, so moving the map keeps the same ones.
  * Ones with openings come first, then the most reviewed.
  */
 function spread(found: FoundCampground[], b: Bounds): FoundCampground[] {
@@ -320,11 +371,14 @@ function spread(found: FoundCampground[], b: Bounds): FoundCampground[] {
       open(y) - open(x) ||
       (y.number_of_ratings ?? 0) - (x.number_of_ratings ?? 0),
   );
+  const size = (span: number) => 2 ** Math.round(Math.log2(span / 6));
+  const tall = size(b.north - b.south);
+  const wide = size(b.east - b.west);
   const taken = new Map<string, number>();
   const rounds = ranked.map((c) => {
     const p = position(c) as Point;
-    const row = Math.floor(((p.lat - b.south) / (b.north - b.south)) * 6);
-    const column = Math.floor(((p.lng - b.west) / (b.east - b.west)) * 6);
+    const row = Math.floor(p.lat / tall);
+    const column = Math.floor(p.lng / wide);
     const cell = `${row}:${column}`;
     const round = taken.get(cell) ?? 0;
     taken.set(cell, round + 1);
@@ -348,7 +402,8 @@ const rough = (n: number) => Number(n.toFixed(2));
  * - { south, west, north, east }: those in that area, as { campgrounds, total }.
  *
  * A body rather than a query, so positions stay out of access logs; they are
- * rounded to about a mile, and never logged here or stored.
+ * rounded to about a mile, and never logged. Answers are kept in memory for a
+ * while, by place alone: not who asked.
  */
 router.post('/', async (req: Request, res: Response) => {
   res.set('Cache-Control', 'no-store');
@@ -389,14 +444,13 @@ router.post('/', async (req: Request, res: Response) => {
         kmBetween(middle, { lat: area.south, lng: area.west }),
         kmBetween(middle, { lat: area.north, lng: area.west }),
       );
+      const { center, radius } = circleOver(
+        middle,
+        // (Zoomed far out, the edges matter less than the 500 limit.)
+        corner < 150 ? corner + STRAY : corner,
+      );
       const found = (
-        await campgroundsAround(
-          middle,
-          // (Zoomed far out, the edges matter less than the 500 limit.)
-          corner < 150 ? corner + STRAY : corner,
-          500,
-          false,
-        )
+        await campgroundsAround(center, radius, 500, false)
       ).filter((c) => {
         const p = position(c) as Point;
         return (

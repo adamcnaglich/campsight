@@ -7,11 +7,16 @@ import {
   FacilityDetail,
 } from '@campsight/shared';
 import { log } from '../lib/logger';
+import { Keep } from '../services/keep';
 
 const router = Router();
 
 const RECREATION_GOV_BASE = 'https://www.recreation.gov/api';
 const RIDB_BASE = 'https://ridb.recreation.gov/api/v1';
+
+/** A campground's sites: the same from one season to the next. */
+const DAY = 24 * 60 * 60 * 1000;
+const sitesOf = new Keep<CampsiteSearchResult[]>(DAY, 30 * DAY, 200);
 
 function getUserId(req: Request): string {
   return (req as Request & { userId: string }).userId;
@@ -168,46 +173,48 @@ router.get('/search', async (req, res: Response) => {
 
   try {
     if (facilityId) {
-      const params = new URLSearchParams({
-        start: '0',
-        size: '1000',
-        include_non_site_specific_campsites: 'true',
-      });
-      params.append('fq', `asset_id:${facilityId}`);
+      const results = await sitesOf.get(facilityId, async () => {
+        const params = new URLSearchParams({
+          start: '0',
+          size: '1000',
+          include_non_site_specific_campsites: 'true',
+        });
+        params.append('fq', `asset_id:${facilityId}`);
 
-      const response = await axios.get(
-        `${RECREATION_GOV_BASE}/search/campsites?${params.toString()}`,
-      );
-
-      const raw: Record<string, unknown>[] = response.data?.campsites ?? [];
-
-      const results: CampsiteSearchResult[] = raw.map((site) => {
-        const attrs = (site.attributes ?? []) as Array<{
-          attribute_name: string;
-          attribute_value: string;
-        }>;
-
-        const maxPeople = attrs.find(
-          (a) => a.attribute_name === 'Max Num of People',
-        );
-        const maxVehicle = attrs.find(
-          (a) => a.attribute_name === 'Max Num of Vehicles',
+        const response = await axios.get(
+          `${RECREATION_GOV_BASE}/search/campsites?${params.toString()}`,
         );
 
-        return {
-          campsiteId: String(site.campsite_id ?? ''),
-          name: String(site.name ?? ''),
-          loop: String(site.loop ?? ''),
-          type: String(site.type ?? ''),
-          typeOfUse: String(site.type_of_use ?? ''),
-          previewImageUrl: String(site.preview_image_url ?? ''),
-          latitude: String(site.latitude ?? ''),
-          longitude: String(site.longitude ?? ''),
-          maxOccupants: maxPeople ? Number(maxPeople.attribute_value) : null,
-          maxVehicles: maxVehicle ? Number(maxVehicle.attribute_value) : null,
-          facilityId: String(site.asset_id ?? facilityId),
-          campgroundName: String(site.asset_name ?? ''),
-        };
+        const raw: Record<string, unknown>[] = response.data?.campsites ?? [];
+
+        return raw.map((site) => {
+          const attrs = (site.attributes ?? []) as Array<{
+            attribute_name: string;
+            attribute_value: string;
+          }>;
+
+          const maxPeople = attrs.find(
+            (a) => a.attribute_name === 'Max Num of People',
+          );
+          const maxVehicle = attrs.find(
+            (a) => a.attribute_name === 'Max Num of Vehicles',
+          );
+
+          return {
+            campsiteId: String(site.campsite_id ?? ''),
+            name: String(site.name ?? ''),
+            loop: String(site.loop ?? ''),
+            type: String(site.type ?? ''),
+            typeOfUse: String(site.type_of_use ?? ''),
+            previewImageUrl: String(site.preview_image_url ?? ''),
+            latitude: String(site.latitude ?? ''),
+            longitude: String(site.longitude ?? ''),
+            maxOccupants: maxPeople ? Number(maxPeople.attribute_value) : null,
+            maxVehicles: maxVehicle ? Number(maxVehicle.attribute_value) : null,
+            facilityId: String(site.asset_id ?? facilityId),
+            campgroundName: String(site.asset_name ?? ''),
+          };
+        });
       });
 
       log.campsites.info(
