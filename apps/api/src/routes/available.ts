@@ -1,7 +1,15 @@
 import { Router, Request, Response } from 'express';
 import axios from 'axios';
+import * as path from 'path';
 import { log } from '../lib/logger';
 import { getClientIp } from '../middleware/auth';
+import {
+  Bounds,
+  CatalogKeeper,
+  gather,
+  regions,
+  SEARCH_LIMIT,
+} from '../services/catalog';
 import { Keep } from '../services/keep';
 import { findSpots, Point, spotOf, toPoint } from '../services/spots';
 
@@ -208,13 +216,6 @@ interface FoundCampground {
   number_of_ratings?: number;
 }
 
-interface Bounds {
-  south: number;
-  west: number;
-  north: number;
-  east: number;
-}
-
 const MINUTE = 60 * 1000;
 /** Openings change; where the campgrounds are hardly does. */
 const searches = new Keep<FoundCampground[]>(
@@ -249,15 +250,25 @@ async function campgroundsAround(
   params.append('fq', 'entity_type:campground');
   params.append('fq', 'campsite_type_of_use:Overnight');
   params.append('fq', 'campsite_type_of_use:na');
-  const place = `${lat}:${lng}:${Math.ceil(radius)}:${size}`;
-  const found = await searches.get(place, async () => {
-    const { data } = await axios.get<{ results?: FoundCampground[] }>(
-      `${RECREATION_GOV_SEARCH}?${params.toString()}`,
-      { timeout: 12000 },
-    );
-    return (data.results ?? []).filter((c) => position(c)).map(slim);
-  });
-  return trueSpots(found);
+  const { data } = await axios.get<{ results?: FoundCampground[] }>(
+    `${RECREATION_GOV_SEARCH}?${params.toString()}`,
+    { timeout: 12000 },
+  );
+  return (data.results ?? []).filter((c) => position(c)).map(slim);
+}
+
+/** The same, from what's kept if it's recent, and where their sites are. */
+async function keptAround(
+  middle: Point,
+  radius: number,
+  size: number,
+  nearestFirst: boolean,
+): Promise<FoundCampground[]> {
+  const place = `${middle.lat}:${middle.lng}:${Math.ceil(radius)}:${size}`;
+  const found = await searches.get(place, () =>
+    campgroundsAround(middle, radius, size, nearestFirst),
+  );
+  return trueSpots(found, 2500);
 }
 
 /** Only what's used of it: the whole answer can be 4 MB. */
@@ -284,7 +295,10 @@ function position(c: FoundCampground): Point | null {
  * Campgrounds listed at one spot are put where their sites are: the listed one
  * is often just the nearest town.
  */
-async function trueSpots(all: FoundCampground[]): Promise<FoundCampground[]> {
+async function trueSpots(
+  all: FoundCampground[],
+  patience: number,
+): Promise<FoundCampground[]> {
   // (A thousandth of a degree: some 100 metres.)
   const key = (c: FoundCampground) => {
     const p = position(c) as Point;
@@ -295,7 +309,7 @@ async function trueSpots(all: FoundCampground[]): Promise<FoundCampground[]> {
   const shared = new Set(
     all.filter((c) => (count.get(key(c)) ?? 0) > 1).map((c) => c.entity_id),
   );
-  await findSpots([...shared], 2500);
+  await findSpots([...shared], patience);
   return all.map((c) => {
     const spot = shared.has(c.entity_id) ? spotOf(c.entity_id) : null;
     return spot
@@ -391,6 +405,46 @@ function spread(found: FoundCampground[], b: Bounds): FoundCampground[] {
     .map(({ c }) => c);
 }
 
+const catalog = new CatalogKeeper(
+  path.join(
+    path.dirname(process.env.DATABASE_PATH || 'data/campsight.db'),
+    'campgrounds.json',
+  ),
+  async () => {
+    const all = await gather(
+      regions(),
+      (b) => {
+        const middle = {
+          lat: (b.south + b.north) / 2,
+          lng: (b.west + b.east) / 2,
+        };
+        const corner = Math.max(
+          kmBetween(middle, { lat: b.south, lng: b.west }),
+          kmBetween(middle, { lat: b.north, lng: b.west }),
+        );
+        return campgroundsAround(middle, corner, SEARCH_LIMIT, false);
+      },
+      500,
+    );
+    return (await trueSpots(all, 15 * MINUTE)).map(brief);
+  },
+);
+export const startCatalog = () => catalog.start();
+
+/**
+ * GET /api/available/all
+ * Every campground, as { at, campgrounds }: for the app to keep, so its map
+ * needn't wait. `at` is when they were gathered, in ms.
+ */
+router.get('/all', (_req: Request, res: Response) => {
+  if (!catalog.current) {
+    return res
+      .status(503)
+      .json({ error: { message: 'Still gathering campgrounds' } });
+  }
+  return res.json({ data: catalog.current });
+});
+
 const within = (n: unknown, limit: number): n is number =>
   typeof n === 'number' && Math.abs(n) <= limit;
 /** To about a mile. */
@@ -413,7 +467,7 @@ router.post('/', async (req: Request, res: Response) => {
 
   try {
     if (within(lat, 90) && within(lng, 180)) {
-      const found = await campgroundsAround(
+      const found = await keptAround(
         { lat: rough(lat), lng: rough(lng) },
         450,
         NEARBY_COUNT,
@@ -451,7 +505,7 @@ router.post('/', async (req: Request, res: Response) => {
         corner < 150 ? corner + STRAY : corner,
       );
       const found = (
-        await campgroundsAround(center, radius, 500, false)
+        await keptAround(center, radius, SEARCH_LIMIT, false)
       ).filter((c) => {
         const p = position(c) as Point;
         return (

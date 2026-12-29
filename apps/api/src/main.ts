@@ -23,7 +23,7 @@ import {
 import authRouter from './routes/auth';
 import watchesRouter from './routes/watches';
 import campsitesRouter from './routes/campsites';
-import availableRouter from './routes/available';
+import availableRouter, { startCatalog } from './routes/available';
 import pushRouter from './routes/push';
 import placesRouter from './routes/places';
 import adminRouter from './routes/admin';
@@ -160,6 +160,7 @@ const server = app.listen(port, () => {
 
   // Start the availability check scheduler
   startScheduler();
+  startCatalog();
 });
 
 server.on('error', (err) => {
